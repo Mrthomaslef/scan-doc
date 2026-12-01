@@ -1,4 +1,4 @@
-const CACHE_KEY = "scandoc-ai-v2.1.0";
+const CACHE_KEY = "scandoc-ai-v2.2.0";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -26,7 +26,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname.endsWith("endpoint.json")) {
+  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) {
     return;
   }
   event.respondWith(

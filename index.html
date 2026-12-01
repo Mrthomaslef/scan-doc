@@ -464,20 +464,9 @@
 
     async function connectBackend() {
       const candidates = [];
-      if (location.port === "8794" || location.hostname.endsWith(".trycloudflare.com")) {
-        candidates.push(location.origin);
-      }
+      // Serveur local du Mac uniquement (plus de tunnel Internet)
+      if (location.port === "8794") candidates.push(location.origin);
       candidates.push("http://127.0.0.1:8794");
-
-      for (const u of [`./endpoint.json?t=${Date.now()}`, `https://raw.githubusercontent.com/Mrthomaslef/scan-doc/main/endpoint.json?t=${Date.now()}`]) {
-        try {
-          const r = await fetch(u, { cache: "no-store" });
-          if (r.ok) {
-            const ep = await r.json();
-            if (ep && ep.tunnelUrl) candidates.push(ep.tunnelUrl);
-          }
-        } catch (_) {}
-      }
 
       for (const c of [...new Set(candidates.filter(Boolean))]) {
         const okUrl = await probe(c);

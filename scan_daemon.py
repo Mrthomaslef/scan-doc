@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ScanDoc AI Daemon — Serveur Local + Tunnel Cloudflare pour Scanner iPhone -> Google Drive & Coffre-Fort
+ScanDoc AI Daemon — Serveur LOCAL (Mac uniquement, aucun tunnel Internet) pour Scanner -> Google Drive & Coffre-Fort
 Port local : 8794
 Fonctionnalités :
 1. Réception des photos scannées depuis l'iPhone (Caméra live / Photo / PDF).
@@ -46,7 +46,6 @@ DATA_DIR = ROOT_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 HISTORY_FILE = DATA_DIR / "scan_history.json"
 INBOX_CACHE_FILE = DATA_DIR / "inbox_analysis_cache.json"
-ENDPOINT_JSON = ROOT_DIR / "endpoint.json"
 
 GDRIVE_ROOT = Path("/Volumes/GamingSSD/gdrive")
 FALLBACK_GDRIVE = Path.home() / "Library" / "CloudStorage" / "GoogleDrive-blopdu94@gmail.com" / "Mon Drive"
@@ -54,14 +53,12 @@ VAULT_DOCS_DIR = Path("/Users/thomaslefevre/.t3/projects/projet-regroup/Document
 ICLOUD_DOCS_DIR = Path("/Users/thomaslefevre/Library/Mobile Documents/com~apple~CloudDocs/Documents_Importants_Thomas_Lefevre")
 
 PORT = int(os.environ.get("SCANDOC_PORT", "8794"))
-PUBLIC_REPO = "Mrthomaslef/scan-doc"
-
+# Sécurité : écoute uniquement sur le Mac (127.0.0.1), aucun tunnel public (le Drive contient des documents sensibles).
 ALLOWED_ORIGINS = {
     "https://mrthomaslef.github.io",
     f"http://127.0.0.1:{PORT}",
     f"http://localhost:{PORT}",
-    "null",
-}
+}  # pas de "null" : une iframe sandboxée de n'importe quel site enverrait cette origine
 
 # Catalogue structuré des dossiers principaux et sous-dossiers de Mon Drive (selon 00 - Plan du Drive.txt)
 DRIVE_FOLDER_CATALOG = [
@@ -205,7 +202,6 @@ VAULT_CATEGORIES = [
     {"id": "07_Voyages_Transports_Factures", "label": "7. Voyages, Transports & Factures d'Achats", "emoji": "🧾"},
 ]
 
-current_tunnel_url = ""
 _gemini_key_cache: str | None = None
 
 
@@ -776,8 +772,9 @@ class ScanDocHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _send_cors(self) -> None:
-        origin = self.headers.get("Origin") or "*"
-        self.send_header("Access-Control-Allow-Origin", origin)
+        origin = self.headers.get("Origin") or ""
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Scan-Key")
@@ -853,7 +850,6 @@ class ScanDocHandler(http.server.BaseHTTPRequestHandler):
                 "service": "scandoc-ai",
                 "driveMounted": drive_mounted,
                 "driveRoot": str(root),
-                "tunnelUrl": current_tunnel_url,
                 "inboxCount": len(inbox_files),
                 "historyCount": len(history),
             }, head_only=head_only)
@@ -1222,59 +1218,8 @@ class ScanDocHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def save_and_push_endpoint(tunnel_url: str) -> None:
-    global current_tunnel_url
-    current_tunnel_url = tunnel_url
-    payload = {
-        "tunnelUrl": tunnel_url,
-        "localPort": PORT,
-        "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    }
-    ENDPOINT_JSON.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    gh = "/opt/homebrew/bin/gh"
-    api = f"repos/{PUBLIC_REPO}/contents/endpoint.json"
-    try:
-        cur = subprocess.run([gh, "api", api, "--jq", ".sha"], capture_output=True, text=True, timeout=20)
-        sha = cur.stdout.strip() if cur.returncode == 0 else ""
-        content = base64.b64encode((json.dumps(payload, indent=2) + "\n").encode()).decode()
-        args = [gh, "api", "-X", "PUT", api, "-f", "message=chore(tunnel): update scandoc endpoint", "-f", f"content={content}"]
-        if sha:
-            args += ["-f", f"sha={sha}"]
-        subprocess.run(args, capture_output=True, text=True, timeout=25)
-    except Exception:
-        pass
-
-
-def run_tunnel_forever() -> None:
-    cf_candidates = glob.glob(os.path.expanduser("~/.t3/tools/cloudflared/*/*/cloudflared"))
-    if not cf_candidates:
-        cf_candidates = glob.glob("/Users/thomaslefevre/.t3/projects/*/.bin/cloudflared")
-    if not cf_candidates:
-        return
-    cf_bin = cf_candidates[0]
-    while True:
-        try:
-            proc = subprocess.Popen(
-                [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-            for line in proc.stdout:
-                m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
-                if m:
-                    url = m.group(0)
-                    print(f"[scandoc] Active Tunnel URL: {url}", flush=True)
-                    save_and_push_endpoint(url)
-            proc.wait()
-        except Exception as e:
-            print(f"[scandoc] Tunnel error: {e}", flush=True)
-        time.sleep(5)
-
-
 def main() -> None:
-    threading.Thread(target=run_tunnel_forever, daemon=True).start()
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), ScanDocHandler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), ScanDocHandler)
     print(f"ScanDoc AI Server listening on http://127.0.0.1:{PORT}", flush=True)
     server.serve_forever()
 
